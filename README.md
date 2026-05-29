@@ -107,6 +107,40 @@ In the next step, Claude will ask you about yourself, the event you're training 
 
 Claude will use this information to create a plan tailored to your current fitness level. The more detail you provide, the better your plan will be.
 
+## Telegram Coaching Bot
+
+After creating a training plan, you can run a Telegram bot that acts as your personal coach. It knows your plan, can analyze completed sessions from Garmin/Strava, and adjusts your training as needed.
+
+### Setup
+
+1. Create a Telegram bot via [@BotFather](https://t.me/botfather) and copy the token
+2. Get a Claude API key from [console.anthropic.com](https://console.anthropic.com)
+3. Start the bot:
+
+```bash
+TELEGRAM_BOT_TOKEN=your-token ANTHROPIC_API_KEY=your-key npx claude-coach bot
+```
+
+### Usage
+
+Once the bot is running, open the chat in Telegram:
+
+- **Upload your plan** — Send the `.json` training plan file to the bot
+- **Chat naturally** — "How did my run go?", "I'm feeling tired, should I skip intervals?", "What's on the schedule tomorrow?"
+- **Session analysis** — The bot pulls your latest activity data and compares it against the planned workout
+- **Plan adjustments** — Ask the coach to modify workouts and it updates the plan
+
+Commands: `/plan` (overview), `/week` (this week), `/loadplan` (upload instructions), `/reset` (clear chat history).
+
+### Environment Variables
+
+| Variable               | Required | Description                               |
+| ---------------------- | -------- | ----------------------------------------- |
+| `TELEGRAM_BOT_TOKEN`   | Yes      | From @BotFather                           |
+| `ANTHROPIC_API_KEY`    | Yes      | From console.anthropic.com                |
+| `CLAUDE_MODEL`         | No       | Default: `claude-sonnet-4-20250514`       |
+| `MAX_CONTEXT_MESSAGES` | No       | Conversation history window (default: 50) |
+
 # About
 
 Claude Coach is an independent, open-source project and is not made by, endorsed by, or affiliated with Anthropic, PBC. "Claude" is a trademark of Anthropic. This tool is a skill/plugin that works with Claude products but is developed and maintained independently. License: MIT.

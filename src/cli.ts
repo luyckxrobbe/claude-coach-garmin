@@ -82,6 +82,10 @@ interface GarminImportArgs {
   days?: number;
 }
 
+interface BotArgs {
+  command: "bot";
+}
+
 interface HelpArgs {
   command: "help";
 }
@@ -93,6 +97,7 @@ type CliArgs =
   | AuthArgs
   | GarminCheckArgs
   | GarminImportArgs
+  | BotArgs
   | HelpArgs;
 
 function parseArgs(): CliArgs {
@@ -173,6 +178,10 @@ function parseArgs(): CliArgs {
     return authArgs;
   }
 
+  if (args[0] === "bot") {
+    return { command: "bot" };
+  }
+
   if (args[0] === "garmin-check") {
     return { command: "garmin-check" };
   }
@@ -212,6 +221,7 @@ Claude Coach - Training Plan Tools
 Usage: npx claude-coach <command> [options]
 
 Commands:
+  bot               Start the Telegram coaching bot (long-running)
   garmin-check      Check if garmin_mcp MCP server is available
   garmin-import     Import Garmin Connect activities from JSON into the database
   sync              Sync activities from Strava
@@ -219,6 +229,11 @@ Commands:
   render <file>     Render a training plan JSON to HTML
   query <sql>       Run a SQL query against the database
   help              Show this help message
+
+Bot Options:
+  TELEGRAM_BOT_TOKEN    Telegram bot token (from @BotFather)
+  ANTHROPIC_API_KEY     Claude API key (from console.anthropic.com)
+  CLAUDE_MODEL          Model to use (default: claude-sonnet-4-20250514)
 
 Garmin Options:
   garmin-check            Check if garmin_mcp MCP server is configured
@@ -247,6 +262,9 @@ Query Options:
   --json                Output as JSON (default: plain text)
 
 Examples:
+  # Start the Telegram coaching bot
+  TELEGRAM_BOT_TOKEN=xxx ANTHROPIC_API_KEY=xxx npx claude-coach bot
+
   # Garmin Connect via MCP (recommended)
   npx claude-coach garmin-check
   npx claude-coach garmin-import activities.json
@@ -770,6 +788,11 @@ async function main() {
     case "help":
       printHelp();
       break;
+    case "bot": {
+      const { startBot } = await import("./bot/index.js");
+      await startBot();
+      break;
+    }
     case "garmin-check":
       runGarminCheck();
       break;
