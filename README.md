@@ -14,7 +14,7 @@ See example training plans at [felixrieseberg.github.io/claude-coach](https://fe
 
 I happen to work at Anthropic, so this tool is optimized for Claude. To use this tool, you need access to Claude.ai or Claude Code with network access for Skills. Depending on user/admin settings, Skills may have full, partial, or no network access.
 
-Syncing all your Strava activities and creating a tailored training plan takes ca. 15 minutes.
+Syncing your fitness data and creating a tailored training plan takes ca. 15 minutes.
 
 ### Installing the Skill
 
@@ -24,7 +24,7 @@ First, [download the latest skill from GitHub Releases](https://github.com/felix
 
 1. Open [Claude.ai Settings](https://claude.ai/settings/capabilities)
 2. Enable "Code execution and file creation"
-3. In the allowed domains list, add `*.strava.com`
+3. In the allowed domains list, add `*.strava.com` (only needed for Strava integration)
 4. Scroll down to "Skills" and click "Add skill", then upload the `coach-skill.zip` file
 
 **Claude Code:**
@@ -37,11 +37,32 @@ Use the most capable model available to you (as I'm writing this, that's Opus 4.
 
 > Help me create a training plan for the Ironman 70.3 Oceanside on March 29th 2026 using the "coach" skill.
 
-Claude will ask how you'd like to provide your fitness data. You have two options: You can either tell Claude about your fitness history manually - or you can give it access to your Strava activities. I recommend the later - data doesn't lie and more data allows Claude to make a training plan that really fits you.
+Claude will ask how you'd like to provide your fitness data. You have three options: Garmin Connect (recommended), Strava, or manual entry. Data-driven options give Claude real data about your current fitness, training patterns, and progress — more data means a better plan.
 
-#### Option 1: Connect to Strava (Recommended)
+#### Option 1: Garmin Connect via MCP (Recommended)
 
-The easiest way to get a personalized plan is to let Claude analyze your Strava training history. This gives Claude real data about your current fitness, training patterns, and progress.
+The best way to get a personalized plan. Garmin Connect gives Claude direct access to your activities including lap splits, interval data, heart rate, and training load. This is richer than Strava data, especially for interval sessions.
+
+**One-time setup:**
+
+1. Install the Garmin MCP server:
+   ```
+   pip install garmin-mcp
+   ```
+2. Add it to Claude Code:
+   ```
+   claude mcp add garmin_mcp -- python -m garmin_mcp
+   ```
+3. Authenticate with your Garmin Connect credentials:
+   ```
+   python -m garmin_mcp --setup
+   ```
+
+After setup, Claude can read your Garmin data automatically every session — no tokens to copy, no re-authentication.
+
+#### Option 2: Connect to Strava
+
+If you use Strava instead of (or in addition to) Garmin, Claude can analyze your Strava training history.
 
 Claude needs a `Client ID` and `Client Secret` to access your Strava activities. You're only giving Claude access to your data - nobody else gets to see it.
 
@@ -56,9 +77,9 @@ Claude needs a `Client ID` and `Client Secret` to access your Strava activities.
 3. Check the box to agree to Strava's API Agreement and click **Create**
 4. Copy your **Client ID** and **Client Secret** and give them to Claude when prompted
 
-#### Option 2: Manual Entry
+#### Option 3: Manual Entry
 
-Don't use Strava, or prefer not to connect it? No problem. You can tell Claude about your fitness directly. Be prepared to share:
+Don't use Garmin or Strava, or prefer not to connect them? No problem. You can tell Claude about your fitness directly. Be prepared to share:
 
 **Current Training (recent 4-8 weeks):**
 

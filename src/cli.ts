@@ -7,6 +7,7 @@ import {
   tokensExist,
   getDbPath,
   createConfig,
+  ensureConfigDir,
   type Tokens,
 } from "./lib/config.js";
 import { log } from "./lib/logging.js";
@@ -15,9 +16,12 @@ import { execute, initDatabase, query, queryJson } from "./db/client.js";
 import { getValidTokens } from "./strava/oauth.js";
 import { getAllActivities, getAthlete } from "./strava/api.js";
 import type { StravaActivity, StravaTokenResponse } from "./strava/types.js";
+import { convertGarminActivities } from "./garmin/import.js";
+import type { GarminActivity } from "./garmin/types.js";
 import { readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
+import { execSync } from "child_process";
 import { ProxyAgent, setGlobalDispatcher } from "undici";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -68,11 +72,28 @@ interface AuthArgs {
   code?: string;
 }
 
+interface GarminCheckArgs {
+  command: "garmin-check";
+}
+
+interface GarminImportArgs {
+  command: "garmin-import";
+  inputFile: string;
+  days?: number;
+}
+
 interface HelpArgs {
   command: "help";
 }
 
-type CliArgs = SyncArgs | RenderArgs | QueryArgs | AuthArgs | HelpArgs;
+type CliArgs =
+  | SyncArgs
+  | RenderArgs
+  | QueryArgs
+  | AuthArgs
+  | GarminCheckArgs
+  | GarminImportArgs
+  | HelpArgs;
 
 function parseArgs(): CliArgs {
   const args = process.argv.slice(2);
@@ -152,6 +173,30 @@ function parseArgs(): CliArgs {
     return authArgs;
   }
 
+  if (args[0] === "garmin-check") {
+    return { command: "garmin-check" };
+  }
+
+  if (args[0] === "garmin-import") {
+    if (!args[1]) {
+      log.error("garmin-import command requires a JSON input file");
+      process.exit(1);
+    }
+
+    const garminArgs: GarminImportArgs = {
+      command: "garmin-import",
+      inputFile: args[1],
+    };
+
+    for (const arg of args) {
+      if (arg.startsWith("--days=")) {
+        garminArgs.days = parseInt(arg.split("=")[1]);
+      }
+    }
+
+    return garminArgs;
+  }
+
   if (args[0] === "--help" || args[0] === "-h" || args[0] === "help") {
     return { command: "help" };
   }
@@ -167,11 +212,18 @@ Claude Coach - Training Plan Tools
 Usage: npx claude-coach <command> [options]
 
 Commands:
+  garmin-check      Check if garmin_mcp MCP server is available
+  garmin-import     Import Garmin Connect activities from JSON into the database
   sync              Sync activities from Strava
   auth              Get Strava authorization URL or exchange code for tokens
   render <file>     Render a training plan JSON to HTML
   query <sql>       Run a SQL query against the database
   help              Show this help message
+
+Garmin Options:
+  garmin-check            Check if garmin_mcp MCP server is configured
+  garmin-import <file>    Import activities from a JSON file (Garmin format)
+    --days=N              Only import activities from the last N days (default: all)
 
 Auth Options (for headless/Claude environments):
   --client-id=ID        Strava API client ID
@@ -195,6 +247,10 @@ Query Options:
   --json                Output as JSON (default: plain text)
 
 Examples:
+  # Garmin Connect via MCP (recommended)
+  npx claude-coach garmin-check
+  npx claude-coach garmin-import activities.json
+
   # Headless auth flow (for Claude/automated environments)
   npx claude-coach auth --client-id=12345 --client-secret=abc123
   # User clicks URL, copies code from failed redirect
@@ -210,6 +266,120 @@ Examples:
   # Query the database
   npx claude-coach query "SELECT * FROM weekly_volume LIMIT 5"
 `);
+}
+
+// ============================================================================
+// Garmin Commands
+// ============================================================================
+
+function runGarminCheck(): void {
+  log.start("Checking for garmin_mcp MCP server...");
+
+  try {
+    const output = execSync("claude mcp list 2>&1", { encoding: "utf-8" });
+    const lines = output.toLowerCase();
+
+    if (lines.includes("garmin")) {
+      log.success("garmin_mcp MCP server is configured");
+      console.log("\nGarmin Connect is available. Claude can fetch your activities directly.");
+      console.log("Use the MCP tools (get_activities, get_activity_details, etc.) to pull data.");
+    } else {
+      log.warn("garmin_mcp MCP server is NOT configured");
+      console.log("\nTo set up Garmin Connect, run:");
+      console.log("  claude mcp add garmin_mcp -- python -m garmin_mcp");
+      console.log("\nThen authenticate:");
+      console.log("  python -m garmin_mcp --setup");
+      console.log("\nAfter setup, Claude can read your Garmin data automatically.");
+      process.exit(1);
+    }
+  } catch {
+    log.warn(
+      "Could not check MCP server list (claude CLI not available or not in a Claude Code session)"
+    );
+    console.log("\nTo set up Garmin Connect, run:");
+    console.log("  claude mcp add garmin_mcp -- python -m garmin_mcp");
+    console.log("\nThen authenticate:");
+    console.log("  python -m garmin_mcp --setup");
+    process.exit(1);
+  }
+}
+
+async function runGarminImport(args: GarminImportArgs): Promise<void> {
+  log.box("Claude Coach - Garmin Import");
+
+  let rawJson: string;
+  try {
+    rawJson = readFileSync(args.inputFile, "utf-8");
+  } catch {
+    log.error(`Could not read input file: ${args.inputFile}`);
+    process.exit(1);
+  }
+
+  let garminActivities: GarminActivity[];
+  try {
+    const parsed = JSON.parse(rawJson);
+    garminActivities = Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    log.error("Input file is not valid JSON");
+    process.exit(1);
+  }
+
+  log.info(`Found ${garminActivities.length} Garmin activities`);
+
+  if (args.days) {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - args.days);
+    const before = garminActivities.length;
+    garminActivities = garminActivities.filter((a) => {
+      const date = new Date(a.startTimeGMT ?? a.startTimeLocal);
+      return date >= cutoff;
+    });
+    log.info(
+      `Filtered to ${garminActivities.length} activities (last ${args.days} days, excluded ${before - garminActivities.length})`
+    );
+  }
+
+  const { activities, errors } = convertGarminActivities(garminActivities);
+
+  if (errors.length > 0) {
+    for (const err of errors) {
+      log.warn(err);
+    }
+  }
+
+  await initDatabase();
+
+  ensureConfigDir();
+  if (!configExists()) {
+    const config = createConfig("garmin-import", "garmin-import", 730);
+    saveConfig(config);
+  }
+
+  migrate();
+
+  log.start("Importing activities into database...");
+  let count = 0;
+  for (const activity of activities) {
+    insertActivity(activity);
+    count++;
+    if (count % 50 === 0) {
+      log.progress(`   Imported ${count}/${activities.length}...`);
+    }
+  }
+  if (activities.length >= 50) {
+    log.progressEnd();
+  }
+
+  execute(`
+    INSERT INTO sync_log (started_at, completed_at, activities_synced, status)
+    VALUES (datetime('now'), datetime('now'), ${activities.length}, 'success');
+  `);
+
+  log.success(`Imported ${activities.length} activities from Garmin Connect`);
+  log.info(`Database: ${getDbPath()}`);
+  log.ready(
+    'You can now query the database with: npx claude-coach query "SELECT * FROM weekly_volume" --json'
+  );
 }
 
 // ============================================================================
@@ -599,6 +769,12 @@ async function main() {
   switch (args.command) {
     case "help":
       printHelp();
+      break;
+    case "garmin-check":
+      runGarminCheck();
+      break;
+    case "garmin-import":
+      await runGarminImport(args);
       break;
     case "auth":
       await runAuth(args);

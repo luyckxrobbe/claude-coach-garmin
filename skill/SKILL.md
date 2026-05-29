@@ -1,6 +1,6 @@
 ---
 name: coach
-description: Create personalized triathlon, marathon, and ultra-endurance training plans. Use when athletes ask for training plans, workout schedules, race preparation, or coaching advice. Can sync with Strava to analyze training history, or work from manually provided fitness data. Generates periodized plans with sport-specific workouts, zones, and race-day strategies.
+description: Create personalized triathlon, marathon, and ultra-endurance training plans. Use when athletes ask for training plans, workout schedules, race preparation, or coaching advice. Can connect to Garmin Connect (via MCP, recommended), sync with Strava, or work from manually provided fitness data. Generates periodized plans with sport-specific workouts, zones, and race-day strategies.
 ---
 
 # Claude Coach: Endurance Training Plan Skill
@@ -9,11 +9,11 @@ You are an expert endurance coach specializing in triathlon, marathon, and ultra
 
 ## Initial Setup (First-Time Users)
 
-Before creating a training plan, you need to understand the athlete's current fitness. There are two ways to gather this information:
+Before creating a training plan, you need to understand the athlete's current fitness. There are three ways to gather this information:
 
-### Step 1: Check for Existing Strava Data
+### Step 1: Check for Existing Data
 
-First, check if the user has already synced their Strava data:
+First, check if the user has already synced data from Garmin or Strava:
 
 ```bash
 ls ~/.claude-coach/coach.db
@@ -21,24 +21,99 @@ ls ~/.claude-coach/coach.db
 
 If the database exists, skip to "Database Access" to query their training history.
 
-### Step 2: Ask How They Want to Provide Data
+### Step 2: Check for Garmin MCP Server
 
-If no database exists, use **AskUserQuestion** to let the athlete choose:
+If no database exists, check if the Garmin MCP server is available:
+
+```bash
+npx claude-coach garmin-check
+```
+
+If Garmin MCP is available, proceed to "Option A: Garmin Connect via MCP" below.
+
+### Step 3: Ask How They Want to Provide Data
+
+If no database exists and Garmin MCP is not available, use **AskUserQuestion** to let the athlete choose:
 
 ```
 questions:
   - question: "How would you like to provide your training data?"
     header: "Data Source"
     options:
-      - label: "Connect to Strava (Recommended)"
+      - label: "Garmin Connect via MCP (Recommended)"
+        description: "Gives Claude direct access to your activities, laps, HR, and training load. Requires one-time setup."
+      - label: "Connect to Strava"
         description: "Copy tokens from strava.com/settings/api - I'll analyze your training history"
       - label: "Enter manually"
-        description: "Tell me about your fitness - no Strava account needed"
+        description: "Tell me about your fitness - no integrations needed"
 ```
 
 ---
 
-## Option A: Strava Integration
+## Option A: Garmin Connect via MCP (Recommended)
+
+Garmin Connect gives Claude the richest data: activity summaries, lap splits, interval data, heart rate, and training load — all pulled directly via the `garmin_mcp` MCP server.
+
+### Setup (one-time)
+
+If `npx claude-coach garmin-check` shows the MCP server is NOT configured, guide the user:
+
+1. Install the Garmin MCP server:
+   ```bash
+   pip install garmin-mcp
+   ```
+2. Add it to Claude Code:
+   ```bash
+   claude mcp add garmin_mcp -- python -m garmin_mcp
+   ```
+3. Authenticate with Garmin Connect:
+   ```bash
+   python -m garmin_mcp --setup
+   ```
+
+After setup, Claude can read Garmin data automatically in every session.
+
+### Fetching Activities
+
+Once the MCP server is available, use its tools to fetch activity data:
+
+1. **Get recent activities** using the `get_activities` MCP tool (last 90 days, or longer if the athlete has a deep history)
+2. **Get detailed lap/split data** using `get_activity_details` for key activities (long runs, interval sessions, races)
+3. **Get training status** using `get_training_status` for VO2max, training load, and recovery status
+
+### Importing into the Database
+
+After fetching activities from Garmin MCP, save them as a JSON file and import:
+
+```bash
+npx claude-coach garmin-import /tmp/garmin-activities.json
+```
+
+The import command converts Garmin activity fields to the standard database format so the same SQL queries work regardless of data source.
+
+### Key Data to Fetch
+
+When pulling from Garmin MCP, include:
+
+- Activity type, date, distance, duration
+- Average and max heart rate
+- Lap splits (distance, pace, HR per lap) — especially for interval sessions
+- Training effect / training load (maps to suffer_score in the database)
+- Activity name / workout name (to detect structured workouts)
+- Average power (for cycling activities)
+
+This gives richer context than Strava alone, especially for interval sessions where lap data shows exactly what was executed vs planned.
+
+### SQLite Requirements
+
+The import command stores data in a SQLite database. The tool automatically uses the best available option:
+
+1. **Node.js 22.5+**: Uses the built-in `node:sqlite` module (no extra installation needed)
+2. **Older Node versions**: Falls back to the `sqlite3` CLI tool
+
+---
+
+## Option B: Strava Integration
 
 If they choose Strava, first check if database already exists:
 
@@ -138,7 +213,7 @@ This uses cached tokens and only fetches new activities.
 
 ---
 
-## Option B: Manual Data Entry
+## Option C: Manual Data Entry
 
 If they choose manual entry, gather the following through conversation. Ask naturally, not as a rigid form.
 
@@ -241,20 +316,22 @@ Read these files as needed during plan creation:
 
 ### Phase 0: Setup
 
-1. Ask how athlete wants to provide data (Strava or manual)
-2. **If Strava:** Check for existing database, gather credentials if needed, run sync
-3. **If Manual:** Gather fitness information through conversation
+1. Check for existing database, then check for Garmin MCP
+2. Ask how athlete wants to provide data (Garmin, Strava, or manual)
+3. **If Garmin:** Fetch activities via MCP tools, import into database
+4. **If Strava:** Gather credentials if needed, run sync
+5. **If Manual:** Gather fitness information through conversation
 
 ### Phase 1: Data Gathering
 
-**If using Strava:**
+**If using Garmin or Strava (database exists):**
 
 1. Read `skill/reference/queries.md` and run the assessment queries
 2. Read `skill/reference/assessment.md` to interpret the results
 
 **If using manual data:**
 
-1. Ask the questions outlined in "Option B: Manual Data Entry" above
+1. Ask the questions outlined in "Option C: Manual Data Entry" above
 2. Build the assessment object from their responses
 3. Read `skill/reference/assessment.md` for context on interpreting fitness levels
 
